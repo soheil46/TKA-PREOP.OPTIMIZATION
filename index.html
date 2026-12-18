@@ -14,6 +14,8 @@ button{border:0;border-radius:9px;padding:10px 16px;font:inherit;cursor:pointer;
 .follow{background:#f5f9fc;border:1px solid #d9e8f3;padding:14px;border-radius:12px;margin-top:12px}
 .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}.hidden{display:none}.tag{display:inline-block;padding:2px 9px;border-radius:20px;background:#edf3f8;color:#37536c;font-size:12px}
 .report h3{margin:16px 0 5px}.risk{color:var(--red)}.good{color:var(--green)}.item{padding:9px 0;border-bottom:1px solid #edf1f4}.item small{color:var(--muted);display:block}.note{background:#fff8e9;border:1px solid #f1dfb6;padding:10px;border-radius:9px;font-size:13px}
+
+.voice-panel{background:#f5f9fc;border:1px solid #d5e5f1;border-radius:12px;padding:14px;margin:14px 0}.voice-controls{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.voice-controls button{margin:2px}.voice-status{font-size:13px;color:var(--muted);margin-top:7px;min-height:24px}.voice-status.listening{color:#a83232;font-weight:bold}.voice-transcript{background:#fff;border:1px dashed #b8cbd9;border-radius:9px;padding:9px;margin-top:8px;font-size:13px;white-space:pre-wrap}.voice-setting{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:normal}.voice-setting input{width:auto}
 @media print{
  @page{size:A4;margin:16mm}
  html,body{background:#fff!important;margin:0!important;padding:0!important}
@@ -51,8 +53,9 @@ button{border:0;border-radius:9px;padding:10px 16px;font:inherit;cursor:pointer;
 <section class="panel hidden" id="interview">
 <div class="stage-head"><div class="stage-kicker" id="stageCounter"></div><h2 id="stageTitle"></h2><p class="muted" id="stageDesc"></p></div><div class="muted" id="counter"></div><div class="progress"><div class="bar" id="bar"></div></div>
 <h2 id="qtitle"></h2><p id="qdesc" class="muted"></p>
+ <div class="voice-panel" id="voicePanel"><strong>مصاحبه صوتی فارسی</strong><p class="muted">برای شنیدن سؤال، پخش را بزنید. برای پاسخ صوتی، میکروفون را فعال کنید. پاسخ تشخیص‌داده‌شده قبل از ثبت قابل بررسی است.</p><div class="voice-controls"><button type="button" onclick="speakCurrentQuestion()">🔊 پخش سؤال</button><button type="button" id="micAnswerBtn" onclick="startAnswerRecognition()">🎙️ پاسخ با صدا</button><button type="button" class="secondary" onclick="stopRecognition()">توقف میکروفون</button><button type="button" class="secondary" onclick="stopSpeaking()">توقف صدا</button></div><label class="voice-setting"><input type="checkbox" id="autoReadQuestions"> خواندن خودکار هر سؤال پس از رفتن به سؤال بعدی</label><div id="voiceStatus" class="voice-status" aria-live="polite">وضعیت صوتی: آماده</div><div id="voiceTranscript" class="voice-transcript hidden"></div><p class="muted">اگر مرورگر تشخیص گفتار فارسی را پشتیبانی نکند، می‌توانید پاسخ را با دکمه‌های بله/خیر و کادرهای متنی ثبت کنید.</p></div>
 <div class="choice" id="choices"><button class="yes" onclick="choose('بله')">بله</button><button class="no" onclick="choose('خیر')">خیر</button><button class="secondary" onclick="choose('نامشخص')">نمی‌دانم / مطمئن نیستم</button></div>
-<div id="follow" class="follow hidden"><strong>لطفاً جزئیات بیشتری ارائه کنید:</strong><div id="followFields"></div></div>
+<div id="follow" class="follow hidden"><strong>لطفاً جزئیات بیشتری ارائه کنید:</strong><div class="voice-controls"><button type="button" class="secondary" onclick="startDetailRecognition()">🎙️ دیکته جزئیات با صدا</button></div><div id="followFields"></div></div>
 <div class="actions"><button class="secondary" id="back" onclick="prev()">قبلی</button><button id="next" onclick="next()" disabled>ثبت و ادامه</button><button class="secondary" onclick="skip()">بدون پاسخ / رد کردن</button></div>
 </section>
 <section class="panel hidden" id="done">
@@ -858,7 +861,34 @@ function visibleInStage(stageIndex){const st=interviewStages[stageIndex];return 
 function visiblePosition(i){return visibleQuestionIndices.indexOf(i)+1;}
 function nextVisible(i){return visibleQuestionIndices.find(x=>x>i);}
 function previousVisible(i){return [...visibleQuestionIndices].reverse().find(x=>x<i);}
-function begin(){visibleQuestionIndices=questions.map((_,i)=>i).filter(i=>!isSkipped(i));idx=visibleQuestionIndices[0];document.getElementById('start').classList.add('hidden');document.getElementById('interview').classList.remove('hidden');render()}
+// Browser-based Persian voice layer. No audio is uploaded by this page's own code.
+let speechRecognition=null, recognitionTarget='answer', voiceAutoRead=false;
+function setVoiceStatus(message, listening=false){const el=document.getElementById('voiceStatus');if(!el)return;el.textContent=message;el.classList.toggle('listening',!!listening)}
+function stopSpeaking(){if('speechSynthesis' in window)window.speechSynthesis.cancel()}
+function speakText(text){
+ if(!('speechSynthesis' in window)){setVoiceStatus('پخش صوت در این مرورگر پشتیبانی نمی‌شود.');return}
+ stopSpeaking();const utterance=new SpeechSynthesisUtterance(text);utterance.lang='fa-IR';utterance.rate=0.88;utterance.pitch=1;
+ const voices=window.speechSynthesis.getVoices();const faVoice=voices.find(v=>/^fa([_-]|$)/i.test(v.lang))||voices.find(v=>v.lang.toLowerCase().includes('fa'));
+ if(faVoice)utterance.voice=faVoice;
+ utterance.onstart=()=>setVoiceStatus('در حال پخش سؤال…');utterance.onend=()=>setVoiceStatus('پخش سؤال تمام شد.');utterance.onerror=()=>setVoiceStatus('پخش صدا انجام نشد؛ پشتیبانی صوتی مرورگر را بررسی کنید.');window.speechSynthesis.speak(utterance);
+}
+function speakCurrentQuestion(){const q=questions[idx];if(!q)return;speakText(q[0]+(q[1]?' . '+q[1]:''))}
+function getRecognition(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;const r=new SR();r.lang='fa-IR';r.continuous=false;r.interimResults=true;r.maxAlternatives=1;return r}
+function stopRecognition(){if(speechRecognition){try{speechRecognition.stop()}catch(e){}speechRecognition=null}setVoiceStatus('میکروفون متوقف شد.')}
+function normalizeSpeech(t){return String(t||'').trim().replace(/[ي]/g,'ی').replace(/[ك]/g,'ک').replace(/[\u200c]/g,' ').replace(/[؟?!.،,؛;]/g,' ').replace(/\s+/g,' ')}
+function classifyAnswer(t){const x=normalizeSpeech(t).toLowerCase();if(/^(بله|آره|اره|بلی|دارم|داشتم|هستم|شده|مصرف می کنم|مصرف میکنم)(\s|$)/.test(x))return 'بله';if(/^(خیر|نه|نخیر|ندارم|نداشتم|نیستم|نمی کنم|نمی‌کنم)(\s|$)/.test(x))return 'خیر';if(/^(نمی دانم|نمیدانم|مطمئن نیستم|اطلاع ندارم|یادم نیست)(\s|$)/.test(x))return 'نامشخص';return ''}
+function beginRecognition(target){
+ stopSpeaking();const r=getRecognition();if(!r){setVoiceStatus('تشخیص گفتار فارسی در این مرورگر در دسترس نیست. از ورود متنی یا دکمه‌های بله/خیر استفاده کنید.');return}
+ stopRecognition();speechRecognition=r;recognitionTarget=target;let finalText='';const transcript=document.getElementById('voiceTranscript');transcript.classList.remove('hidden');transcript.textContent='در انتظار گفتار…';
+ r.onstart=()=>setVoiceStatus('میکروفون فعال است؛ اکنون صحبت کنید.',true);
+ r.onresult=(event)=>{let interim='';for(let i=event.resultIndex;i<event.results.length;i++){const part=event.results[i][0].transcript;if(event.results[i].isFinal)finalText+=part;else interim+=part}transcript.textContent='متن تشخیص‌داده‌شده: '+(finalText+interim)};
+ r.onerror=(event)=>{setVoiceStatus('خطای تشخیص گفتار: '+(event.error||'نامشخص')+'. مجوز میکروفون و اتصال اینترنت را بررسی کنید.');speechRecognition=null};
+ r.onend=()=>{speechRecognition=null;const text=normalizeSpeech(finalText);if(!text){setVoiceStatus('گفتاری تشخیص داده نشد. دوباره تلاش کنید یا پاسخ را تایپ کنید.');return}transcript.textContent='متن تشخیص‌داده‌شده: '+text;if(target==='answer'){const answer=classifyAnswer(text);if(answer){answers[idx]={answer,details:answers[idx]?.details||{}};render();setVoiceStatus('پاسخ تشخیص داده شد: '+answer+' . پیش از ادامه آن را بررسی کنید.')}else{setVoiceStatus('پاسخ به‌طور مطمئن بله/خیر تشخیص داده نشد. لطفاً یکی از گزینه‌ها را انتخاب کنید یا پاسخ را متنی ثبت کنید.')}}else{const active=document.activeElement;let field=active&&active.tagName==='TEXTAREA'&&active.closest('#followFields')?active:document.querySelector('#followFields textarea:focus');if(!field)field=document.querySelector('#followFields textarea');if(field){field.value=(field.value?field.value+' ':'')+text;field.dispatchEvent(new Event('input',{bubbles:true}));setVoiceStatus('متن به اولین کادر جزئیات اضافه شد. لطفاً آن را بررسی کنید.')}else setVoiceStatus('کادر جزئیاتی برای ثبت پاسخ وجود ندارد.')}};
+ try{r.start()}catch(e){speechRecognition=null;setVoiceStatus('شروع میکروفون ممکن نشد. صفحه باید در بستر امن HTTPS باز شود.')}
+}
+function startAnswerRecognition(){beginRecognition('answer')}
+function startDetailRecognition(){beginRecognition('detail')}
+function begin(){stopSpeaking();visibleQuestionIndices=questions.map((_,i)=>i).filter(i=>!isSkipped(i));idx=visibleQuestionIndices[0];document.getElementById('start').classList.add('hidden');document.getElementById('interview').classList.remove('hidden');render()}
 function render(){
  const q=questions[idx];
  const si=stageFor(idx), st=interviewStages[si], stageItems=visibleInStage(si), stagePos=stageItems.indexOf(idx)+1;
@@ -876,6 +906,7 @@ function render(){
  }else follow.classList.add('hidden');
  document.getElementById('next').disabled=!old.answer;
  document.getElementById('back').disabled=previousVisible(idx)===undefined;
+ if(document.getElementById('autoReadQuestions')?.checked) setTimeout(speakCurrentQuestion,250);
 }
 function choose(a){answers[idx]={answer:a,details:answers[idx]?.details||{}};render()}
 function next(){let a=answers[idx];if(!a)return;if(a.answer==='بله'){let d={};questions[idx][2].forEach((_,j)=>{let el=document.getElementById(`f${idx}_${j}`);d[j]=el?el.value:''});a.details=d}
